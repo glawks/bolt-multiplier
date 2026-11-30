@@ -9,8 +9,10 @@ Build a streak by defeating enemies, earn more bolts, and try to reach **x20** w
 - **x1–x20 multiplier:** Defeat enemies without taking damage to increase your multiplier. Reaching x20 requires a streak of 100 kills.
 - **More bolts:** Collected bolts are multiplied, including bolts dropped by crates. Breaking crates does **not** increase your kill streak.
 - **Streaks survive planet travel:** Keep your current kill streak when flying to another planet or revisiting one. Taking damage, dying, loading a save, starting a new game or starting another Challenge Mode cycle still resets it. The streak is held in memory, not written into the save file.
-- **In-game HUD:** Displays the current multiplier in RAC1's font and fades alongside the normal bolt counter.
+- **In-game HUD:** Calibrated widescreen Edge and Centre overlay presets, fading alongside the normal bolt counter.
 - **Two activation modes:** Challenge Mode only (default), or From the start.
+
+- **Death detection:** Resets the streak on same-level checkpoint respawns (including falling into the void or drowning), even if the zero-health frame is missed. Other same-level reloads may also reset the streak. Ordinary planet travel and pausing preserve it.
 
 ## Installation
 
@@ -22,29 +24,34 @@ For unreleased development builds, the latest successful [GitHub Actions run](ht
 
 ## Settings
 
-Find these in **OpenRAC Launcher → Mods → Bolt Multiplier**. Restart the game after changing them.
+Find these in **OpenRAC Launcher → Mods → Bolt Multiplier**. Settings changes are applied on the next live settings notification (normally about once a second when gameplay ticks resume). Changing activation mode resets the streak.
 
 | Setting | Default | Options |
 | --- | --- | --- |
 | Activation mode | **Challenge Mode only** | Challenge Mode only / From the start |
 | Show multiplier HUD | **On** | On / Off |
-| Multiplier HUD placement | **Near bolt (HUD: Edges)** | Near bolt (HUD: Edges) / On bolt icon (HUD: Centre / 4:3) |
+| Overlay HUD layout | **HUD Edges** | HUD Edges / HUD Centre / 4:3 |
 | Detailed multiplier log | **Off** | On / Off |
 
 ### HUD placement
 
-- **Near bolt:** Places the multiplier near the bolt counter. Intended for OpenRAC's **HUD: Edges** layout.
-- **On bolt icon:** Places the multiplier over the silver bolt icon. Intended for **HUD: Centre** or a 4:3 display.
+Choose the overlay preset matching the game's HUD layout: **HUD Edges** or **HUD Centre / 4:3**. The calibrated offsets are fixed (+2/+10 for Edges, -50/+8 for Centre), with gold text, shadow, and native bolt-counter fade. Layout selection is manual; automatic detection is not included.
 
-The two placement modes are manual; changing OpenRAC's HUD layout does not automatically switch the mod's setting. The current mod HUD API draws within the original 4:3 area, so it cannot follow the bolt icon all the way to the edge of a widescreen display.
+The native multiplier renderer and its settings have been removed. Old renderer settings are ignored. If overlay registration fails, the multiplier gameplay remains active without an indicator, and a message is written to the log. The game's normal bolt counter is unchanged.
+
+Before release, test both layouts, x1 and x20 alignment, fading, live layout and visibility changes, save/load, damage and planet travel. Edge and Centre positions were calibrated on NTSC widescreen; PAL and other aspect ratios still need verification.
+
+## Death detection verification
+
+The local 0.3.7 build was tested on Windows NTSC-U: void death, drowning, damage death, planet travel, pause/unpause and streak rebuilding after respawn all passed. The detailed log confirmed same-level resets and travel preservation. The local 0.3.8 overlay-only update was also tested successfully by the user. The integrated branch retains the existing gameplay event handler and requires its own CI verification.
 
 ## Compatibility
 
 - **Game:** Ratchet & Clank 1 (PAL and NTSC-U)
 - **Platform builds:** Windows x64, Linux x64/arm64, macOS Intel/Apple Silicon, Android arm64
-- **OpenRAC mod API:** 1.12 or newer
+- **OpenRAC mod API:** 1.15 or newer
 
-Gameplay, the multiplier HUD, and planet-to-planet streak preservation have been tested in-game on Windows NTSC-U, and the Android arm64 build has also been tested successfully in-game. PAL support is included but has not yet been verified in-game.
+The prior 0.3.1 gameplay and native HUD were tested in-game on Windows NTSC-U and Android arm64. Local 0.3.8 overlay-only testing passed on Windows NTSC-U; the integrated branch and PAL remain to be verified.
 
 The mod is currently marked **single-player only**; its bolt economy has not been verified in multiplayer. Mods that change the same game functions may interact depending on load order.
 On Android, install the mod through OpenRAC's Mods interface. The combined release ZIP contains the Android arm64 library alongside the desktop platform libraries.
@@ -66,10 +73,10 @@ On Windows, use an x64 compiler environment (such as the **x64 Native Tools Comm
 The compiled mod is staged under `build/package/bolt_multiplier/`. To package it:
 
 ```bash
-python .sdk/openrac-mod-sdk-1.14.6/tools/package_mod.py build/package/bolt_multiplier -o dist
+python .sdk/openrac-mod-sdk-1.20.0/tools/package_mod.py build/package/bolt_multiplier -o dist
 ```
 
-GitHub Actions builds all supported platforms on both `main` and `dev`. Builds on `dev` provide downloadable Actions artifacts **without publishing a GitHub Release**. The `main` branch is for public releases: after a successful build it publishes the version from `openrac-mod.json` as a normal release, if that version is new. Existing release files are never overwritten by subsequent commits.
+GitHub Actions builds all supported platforms on `main` and `dev`, and on pull requests such as `overlay` → `main`. Builds on `dev` provide downloadable Actions artifacts **without publishing a GitHub Release**. The `main` branch is for public releases: after a successful build it publishes the version from `openrac-mod.json` as a normal release, if that version is new. Existing release files are never overwritten by subsequent commits.
 
 For new work, use the [`dev` branch](https://github.com/glawks/bolt-multiplier/tree/dev), test changes there, and merge them into `main` when ready to publish. **Increase the version in `openrac-mod.json` and `CMakeLists.txt` before the next public release.**
 
