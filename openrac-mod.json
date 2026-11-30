@@ -2,7 +2,7 @@
   "format": 2,
   "id": "bolt-multiplier",
   "name": "Bolt Multiplier",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "author": "glawks",
   "description": "RAC2-style bolt streaks in RAC1, with calibrated HUD Edges and Centre overlay presets.",
   "license": "GPL-3.0-or-later",

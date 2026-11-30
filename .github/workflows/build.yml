@@ -108,17 +108,63 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
+  # A branch build may request a release, but only a tag-ref run can attest it.
+  prepare-release:
+    name: Dispatch matching tag release
+    needs: merge
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: bolt-multiplier-prepare-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create matching tag and dispatch tag workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import json; print(json.load(open("openrac-mod.json"))["version"])')
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; leaving it unchanged"
+            exit 0
+          fi
+          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -n "$existing" ]]; then
+            if [[ "$existing" != "$GITHUB_SHA" ]]; then
+              echo "::error::$tag already points to another commit"
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --silent
+          fi
+          # GITHUB_TOKEN tag pushes do not start push workflows. Dispatch explicitly
+          # at the tag to obtain the real refs/tags/... provenance.
+          gh workflow run build.yml --ref "$tag" --repo "$GH_REPO"
+
   release:
     name: Publish versioned release
     needs: merge
-    # Development pushes build artifacts only; only the stable branch publishes.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+    # Only a matching tag-ref workflow may attest and publish release ZIPs.
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     concurrency:
       group: bolt-multiplier-releases
       cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,6 +179,17 @@ jobs:
           VERSION=$(python -c 'import json; print(json.load(open("openrac-mod.json", encoding="utf-8"))["version"])')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Verify matching tag and release checksums
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/tags/$TAG"
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Attest final release ZIPs
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: 'dist/*.zip'
       - name: Publish release if this version is new
         env:
           GH_TOKEN: ${{ github.token }}
