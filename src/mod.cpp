@@ -3,7 +3,7 @@
 // Bolt Multiplier for OpenRAC's native Ratchet & Clank 1 port.
 // Challenge Mode only is the default; optional activation from the start.
 // The game and earlier mods keep their original hooks. No renderer patching:
-// Calibrated overlay presets with an optional original native HUD.
+// Calibrated overlay-only HUD presets.
 #include "openrac/mod.hpp"
 #include "openrac/games/rac1.hpp"
 #include "rules.hpp"
@@ -17,9 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include <string_view>
 #include <unordered_set>
-#include <vector>
 
 namespace {
 namespace rac1 = openrac::rac1;
@@ -47,10 +45,9 @@ rules::Streak s_streak;
 rules::RespawnTracker s_respawn;
 std::string s_mode = "challenge";
 bool s_show_hud = true;
-std::string s_hud_placement = "edges";
 bool s_log_changes = false;
 struct OverlayConfig {
-    bool enabled = true, centre = false;
+    bool centre = false;
 };
 OverlayConfig s_overlay;
 bool s_overlay_registered = false;
@@ -69,7 +66,7 @@ void hide_overlay() {
 void overlay_draw(void*, const openrac_overlay* o) {
     OverlaySnapshot snap;
     { std::lock_guard<std::mutex> guard(s_overlay_mutex); snap = s_snapshot; }
-    if (!snap.config.enabled || !snap.alpha || !o || !o->text || !o->text_width) return;
+    if (!snap.alpha || !o || !o->text || !o->text_width) return;
     const auto& c = snap.config;
     char label[16]; std::snprintf(label, sizeof label, "x%d", snap.multiplier);
     const float width = o->text_width(o->context, rules::kOverlayHeight, label);
@@ -87,11 +84,6 @@ bool s_last_active = false;
 bool s_have_cycle = false;
 uint32_t s_last_cycle = 0;
 int s_last_level = -2;
-int s_hud_level = -2;
-int s_hud_multiplier = -1;
-bool s_hud_active = false;
-bool s_hud_visible = false;
-int s_hud_alpha = -1;
 int32_t s_last_health = 0;
 bool s_have_health = false;
 std::unordered_set<uint32_t> s_deaths_this_tick;
@@ -115,11 +107,6 @@ void log_change(const std::string& message) {
 
 void invalidate_hud() {
     hide_overlay();
-    s_hud_level = -2;
-    s_hud_multiplier = -1;
-    s_hud_active = false;
-    s_hud_visible = false;
-    s_hud_alpha = -1;
 }
 
 void handle_streak_event(rules::StreakEvent event, const char* reason) {
@@ -129,7 +116,6 @@ void handle_streak_event(rules::StreakEvent event, const char* reason) {
     if (previous_kills != 0) {
         log_change(std::string("x1 (streak reset: ") + reason + ")");
     }
-    s_hud_multiplier = -1;
 }
 
 void reset_for_save(const char* reason) {
@@ -184,7 +170,7 @@ void synchronize_cycle() {
     }
 }
 
-// OpenRAC's HUD text does not inherit the bolt counter's animation.
+// The overlay inherits the original bolt counter's visibility and fade.
 // RAC1's counter is HUD slot 2 (definition 0x754E at +0x20); the original
 // game updates its panel and digit fade at +0x70/+0x71. Field +0x64 is a
 // generated serial/handle, NOT the definition id. These offsets are common
@@ -201,86 +187,24 @@ int bolt_counter_alpha() {
     return static_cast<int>(alpha > 255u ? 255u : alpha);
 }
 
-// The HUD text API is deliberately restricted to x=0..1 of the game's
-// ORIGINAL 4:3 canvas (mod_play.cpp validates this). In widescreen HUD:
-// Edges the bolt icon is drawn OUTSIDE that area, and we cannot reach it
-// with hud_text_set. Edges mode therefore draws at the closest safe spot.
-// With HUD: Centre / 4:3, reading the bolt HUD record lets us put the
-// indicator directly over the icon without hard-coded screen coordinates.
 void update_hud(int level) {
-    if (level < 0) {
+    if (level < 0 || !s_overlay_registered || !s_show_hud || !active(current_cycle())) {
         hide_overlay();
-        if (s_hud_visible) s_mod->hud_text_set({});
-        invalidate_hud();
         return;
     }
-    const bool on = active(current_cycle());
-    const int native_alpha = on && s_show_hud ? bolt_counter_alpha() : 0;
-    const bool overlay = s_overlay_registered && s_overlay.enabled;
-    if (overlay) {
-        OverlaySnapshot snap;
-        snap.config = s_overlay;
-        snap.multiplier = s_streak.multiplier();
-        snap.alpha = native_alpha;
+    OverlaySnapshot snap;
+    snap.config = s_overlay;
+    snap.multiplier = s_streak.multiplier();
+    snap.alpha = bolt_counter_alpha();
+    if (snap.alpha != 0) {
         const auto slot = s_mod->relocate(s_disc->hud_slots) + 2u * 0x90u;
         const int32_t x = s_mod->memory().read<int32_t>(slot + 0x50u);
         const int32_t height = s_mod->memory().read<int32_t>(s_mod->relocate(s_disc->screen_lines));
         if (x > 0 && x <= 512) snap.icon_x = float(x) - 16.f;
         snap.icon_y = (s_disc == &kPal ? 26.f : 34.f) * 448.f / float(height > 0 ? height : 448);
-        std::lock_guard<std::mutex> guard(s_overlay_mutex);
-        s_snapshot = snap;
-    } else hide_overlay();
-    const int alpha = overlay ? 0 : native_alpha;
-    const bool visible = alpha != 0;
-    const int multiplier = s_streak.multiplier();
-    if (s_hud_level == level && s_hud_multiplier == multiplier
-        && s_hud_active == on && s_hud_visible == visible && s_hud_alpha == alpha) {
-        return;
     }
-    std::vector<openrac_hud_text> lines;
-    if (visible) {
-        openrac_hud_text text{};
-        std::snprintf(text.text, sizeof text.text, "x%d", multiplier);
-        if (s_hud_placement == "icon") {
-            // draw_bolt_counter_hud_panel uses icon_x = slot.x - 32,
-            // a 32x32 sprite, and y=10 PAL / 18 NTSC.
-            const auto memory = s_mod->memory();
-            const auto slot = s_mod->relocate(s_disc->hud_slots) + 2u * 0x90u;
-            const int32_t slot_x = memory.read<int32_t>(slot + 0x50u);
-            const int32_t lines = memory.read<int32_t>(s_mod->relocate(s_disc->screen_lines));
-            const float icon_x = static_cast<float>(slot_x - 16) / 512.0f;
-            const float icon_y = static_cast<float>((s_disc == &kPal ? 10 : 18) + 16)
-                / static_cast<float>(lines > 0 ? lines : 448);
-            text.x = std::clamp(icon_x, 0.0f, 1.0f);
-            text.y = std::clamp(icon_y, 0.0f, 1.0f);
-            text.scale = 0.68f;
-            // Dark print remains legible on the silver bolt icon.
-            text.rgba[0] = 22;
-            text.rgba[1] = 22;
-            text.rgba[2] = 22;
-        } else {
-            // The entire text (up to "x20") plus its shadow must fit.
-            // Positioning its centre at 0.999 clipped the final glyph in
-            // HUD: Centre despite passing the API's x=0..1 validation.
-            // Reserve enough room at the right of the original 4:3 canvas.
-            text.x = 0.960f;
-            text.y = 0.112f;
-            text.scale = 0.80f;
-            text.rgba[0] = 128;
-            text.rgba[1] = 128;
-            text.rgba[2] = 128;
-        }
-        text.rgba[3] = static_cast<uint8_t>(alpha);
-        text.flags = OPENRAC_HUD_SMALL | OPENRAC_HUD_SHADOW;
-        lines.push_back(text);
-    }
-    // The port refuses text during level load, so retry next tick.
-    if (!s_mod->hud_text_set(lines)) return;
-    s_hud_level = level;
-    s_hud_multiplier = multiplier;
-    s_hud_active = on;
-    s_hud_visible = visible;
-    s_hud_alpha = alpha;
+    std::lock_guard<std::mutex> guard(s_overlay_mutex);
+    s_snapshot = snap;
 }
 
 void frame() {
@@ -324,10 +248,7 @@ void read_settings() {
     s_mode = mod.setting<std::string>("activation_mode");
     if (s_mode != "challenge" && s_mode != "always") s_mode = "challenge";
     s_show_hud = mod.setting<bool>("show_multiplier");
-    s_hud_placement = mod.setting<std::string>("hud_placement");
-    if (s_hud_placement != "icon" && s_hud_placement != "edges") s_hud_placement = "edges";
     s_log_changes = mod.setting<bool>("debug_log");
-    s_overlay.enabled = mod.setting<std::string>("hud_renderer") != "native";
     s_overlay.centre = mod.setting<std::string>("overlay_layout") == "centre";
 }
 
@@ -341,13 +262,12 @@ void load(openrac::Mod& mod) {
 
     s_mod = &mod;
     s_overlay_registered = mod.on_overlay(overlay_draw);
-    if (!s_overlay_registered) mod.info("Bolt Multiplier: overlay unavailable; using native HUD");
+    if (!s_overlay_registered) mod.info("Bolt Multiplier: overlay unavailable; multiplier gameplay remains active without HUD");
     read_settings();
     if (mod.has_settings_set()) mod.on_settings([] {
         const auto previous_mode = s_mode;
         read_settings();
         if (previous_mode != s_mode) reset_for_save("activation changed");
-        s_mod->hud_text_set({});
         invalidate_hud();
         update_hud(s_mod->loaded_level());
     });
@@ -418,9 +338,9 @@ void load(openrac::Mod& mod) {
         if (extra > 0) s_mod->bolts(extra);
     });
     mod.on_frame(frame);
-    mod.info("Bolt Multiplier v0.3.7 (native C++), mode=" + s_mode);
+    mod.info("Bolt Multiplier v0.3.8 (native C++), mode=" + s_mode);
 }
 
 } // namespace
 
-OPENRAC_MOD_CPP("bolt-multiplier", "0.3.7", load)
+OPENRAC_MOD_CPP("bolt-multiplier", "0.3.8", load)

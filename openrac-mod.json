@@ -2,9 +2,9 @@
   "format": 2,
   "id": "bolt-multiplier",
   "name": "Bolt Multiplier",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "author": "glawks",
-  "description": "RAC2-style bolt streaks in RAC1, with calibrated HUD Edges and Centre overlay presets or original native HUD.",
+  "description": "RAC2-style bolt streaks in RAC1, with calibrated HUD Edges and Centre overlay presets.",
   "license": "GPL-3.0-or-later",
   "api": "1.15",
   "multiplayer": "solo",
@@ -48,40 +48,6 @@
       "type": "bool",
       "default": true,
       "description": "Show or hide the multiplier."
-    },
-    {
-      "key": "hud_placement",
-      "name": "Native HUD placement",
-      "type": "choice",
-      "default": "edges",
-      "choices": [
-        {
-          "value": "edges",
-          "name": "Near bolt"
-        },
-        {
-          "value": "icon",
-          "name": "On bolt icon"
-        }
-      ],
-      "description": "Used only by Native renderer. Near bolt or on icon."
-    },
-    {
-      "key": "hud_renderer",
-      "name": "HUD renderer",
-      "type": "choice",
-      "default": "overlay",
-      "choices": [
-        {
-          "value": "overlay",
-          "name": "Overlay"
-        },
-        {
-          "value": "native",
-          "name": "Original native HUD"
-        }
-      ],
-      "description": "Switch between calibrated overlay presets and RAC1 native font."
     },
     {
       "key": "overlay_layout",
