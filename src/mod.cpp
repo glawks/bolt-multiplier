@@ -8,6 +8,7 @@
 #include "openrac/games/rac1.hpp"
 #include "rules.hpp"
 #include "overlay_layout.hpp"
+#include "respawn_tracker.hpp"
 #include <mutex>
 #include <cmath>
 
@@ -43,6 +44,7 @@ constexpr uint32_t kSafeMaxCycle = 999u;
 openrac::Mod* s_mod = nullptr;
 const Disc* s_disc = nullptr;
 rules::Streak s_streak;
+rules::RespawnTracker s_respawn;
 std::string s_mode = "challenge";
 bool s_show_hud = true;
 std::string s_hud_placement = "edges";
@@ -132,10 +134,36 @@ void handle_streak_event(rules::StreakEvent event, const char* reason) {
 
 void reset_for_save(const char* reason) {
     handle_streak_event(rules::StreakEvent::NewGameOrSaveLoaded, reason);
+    s_respawn.clear();
     s_have_cycle = false;
     s_have_health = false;
     s_deaths_this_tick.clear();
     invalidate_hud();
+}
+
+// SDK play_status().loads advances on a level rebuild, including a death
+// and checkpoint respawn that completes between two frame callbacks.
+void synchronize_respawn(int loaded_level) {
+    const auto status = s_mod->play_status();
+    if (status.phase == OPENRAC_PLAY_FRONT_END) {
+        s_respawn.clear();
+        return;
+    }
+    const bool settled = loaded_level >= 0 && status.level == loaded_level &&
+        (status.phase == OPENRAC_PLAY_PLAYING || status.phase == OPENRAC_PLAY_MENU);
+    const auto change = s_respawn.observe(status.level, status.loads, settled);
+    if (change == rules::LoadChange::None) return;
+    const char* reason = change == rules::LoadChange::Initial ? "initial" :
+        change == rules::LoadChange::Travel ? "planet travel" : "same-level reload / respawn";
+    log_change(std::string("load generation: ") + reason + ", level=" +
+               std::to_string(status.level) + ", loads=" + std::to_string(status.loads) +
+               ", multiplier=x" + std::to_string(s_streak.multiplier()));
+    if (change == rules::LoadChange::SameLevelReload) {
+        handle_streak_event(rules::StreakEvent::Death, "same-level reload / respawn");
+        s_have_health = false;
+        s_deaths_this_tick.clear();
+        invalidate_hud();
+    }
 }
 
 void synchronize_cycle() {
@@ -261,6 +289,7 @@ void frame() {
     // only count once per moby address.
     s_deaths_this_tick.clear();
     const int level = s_mod->loaded_level();
+    synchronize_respawn(level);
     if (level < 0) {
         s_last_level = -2;
         s_have_health = false;
@@ -368,6 +397,7 @@ void load(openrac::Mod& mod) {
         const int16_t moby_class = s_mod->memory().read<int16_t>(moby + kMobyClassOffset);
         original(moby, flags, index);
         if (!active(current_cycle()) || !rules::is_hostile_class(moby_class)) return;
+        synchronize_respawn(s_mod->loaded_level());
         if (!s_deaths_this_tick.insert(moby).second) return;
         const int old_multiplier = s_streak.multiplier();
         s_streak.kill();
@@ -381,15 +411,16 @@ void load(openrac::Mod& mod) {
         const int32_t before = s_mod->bolts(0);
         original(bolt);
         if (!active(current_cycle())) return;
+        synchronize_respawn(s_mod->loaded_level());
         const int32_t after = s_mod->bolts(0);
         const int32_t extra = rules::extra_bolts(after - before,
                                                  s_streak.multiplier(), after);
         if (extra > 0) s_mod->bolts(extra);
     });
     mod.on_frame(frame);
-    mod.info("Bolt Multiplier v0.3.5 (native C++), mode=" + s_mode);
+    mod.info("Bolt Multiplier v0.3.7 (native C++), mode=" + s_mode);
 }
 
 } // namespace
 
-OPENRAC_MOD_CPP("bolt-multiplier", "0.3.5", load)
+OPENRAC_MOD_CPP("bolt-multiplier", "0.3.7", load)

@@ -12,6 +12,8 @@ Build a streak by defeating enemies, earn more bolts, and try to reach **x20** w
 - **In-game HUD:** Calibrated widescreen Edge and Centre overlay presets, or the original RAC1 font. Both fade alongside the normal bolt counter.
 - **Two activation modes:** Challenge Mode only (default), or From the start.
 
+- **Death detection:** Resets the streak on same-level checkpoint respawns (including falling into the void or drowning), even if the zero-health frame is missed. Other same-level reloads may also reset the streak. Ordinary planet travel and pausing preserve it.
+
 ## Installation
 
 1. Download `bolt-multiplier-<version>.zip` from the [GitHub Releases page](https://github.com/glawks/bolt-multiplier/releases).
@@ -40,6 +42,10 @@ Choose the overlay preset matching the game's HUD layout: **HUD Edges** or **HUD
 The original native renderer is selectable and is the fallback if overlay registration fails. Its Near bolt placement stays inside the original 4:3 text canvas, while On bolt icon is intended for Centre / 4:3.
 
 Before release, test both layouts, x1 and x20 alignment, fading, live renderer and visibility changes, save/load, damage and planet travel. Edge and Centre positions were calibrated on NTSC widescreen; PAL and other aspect ratios still need verification.
+
+## Death detection verification
+
+The local 0.3.7 build was tested on Windows NTSC-U: void death, drowning, damage death, planet travel, pause/unpause and streak rebuilding after respawn all passed. The detailed log confirmed same-level resets and travel preservation. The integrated branch retains the existing gameplay event handler and still requires its own CI verification.
 
 ## Compatibility
 
