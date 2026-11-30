@@ -3,10 +3,13 @@
 // Bolt Multiplier for OpenRAC's native Ratchet & Clank 1 port.
 // Challenge Mode only is the default; optional activation from the start.
 // The game and earlier mods keep their original hooks. No renderer patching:
-// OpenRAC API 1.12 draws the indicator in RAC1's own HUD font.
+// Calibrated overlay presets with an optional original native HUD.
 #include "openrac/mod.hpp"
 #include "openrac/games/rac1.hpp"
 #include "rules.hpp"
+#include "overlay_layout.hpp"
+#include <mutex>
+#include <cmath>
 
 #include <algorithm>
 
@@ -44,6 +47,40 @@ std::string s_mode = "challenge";
 bool s_show_hud = true;
 std::string s_hud_placement = "edges";
 bool s_log_changes = false;
+struct OverlayConfig {
+    bool enabled = true, centre = false;
+};
+OverlayConfig s_overlay;
+bool s_overlay_registered = false;
+struct OverlaySnapshot {
+    OverlayConfig config;
+    int alpha = 0, multiplier = 1;
+    float icon_x = 470, icon_y = 34;
+};
+// Publish on the game tick; draw reads a copy, avoiding game memory on the render thread.
+std::mutex s_overlay_mutex;
+OverlaySnapshot s_snapshot;
+void hide_overlay() {
+    std::lock_guard<std::mutex> guard(s_overlay_mutex);
+    s_snapshot.alpha = 0;
+}
+void overlay_draw(void*, const openrac_overlay* o) {
+    OverlaySnapshot snap;
+    { std::lock_guard<std::mutex> guard(s_overlay_mutex); snap = s_snapshot; }
+    if (!snap.config.enabled || !snap.alpha || !o || !o->text || !o->text_width) return;
+    const auto& c = snap.config;
+    char label[16]; std::snprintf(label, sizeof label, "x%d", snap.multiplier);
+    const float width = o->text_width(o->context, rules::kOverlayHeight, label);
+    if (!std::isfinite(width) || width <= 0 || width > 500) return;
+    const auto pos = rules::preset_layout(c.centre, snap.icon_x, snap.icon_y, width);
+    const int alpha = rules::overlay_alpha(snap.alpha, 100);
+    if (alpha == 0) return;
+    o->text(o->context, pos.x + 1.f, pos.y + 1.f, pos.height,
+            rules::overlay_rgba(0x000000, alpha), label);
+    o->text(o->context, pos.x, pos.y, pos.height,
+            rules::overlay_rgba(rules::kOverlayGold, alpha), label);
+}
+
 bool s_last_active = false;
 bool s_have_cycle = false;
 uint32_t s_last_cycle = 0;
@@ -75,6 +112,7 @@ void log_change(const std::string& message) {
 }
 
 void invalidate_hud() {
+    hide_overlay();
     s_hud_level = -2;
     s_hud_multiplier = -1;
     s_hud_active = false;
@@ -143,11 +181,28 @@ int bolt_counter_alpha() {
 // indicator directly over the icon without hard-coded screen coordinates.
 void update_hud(int level) {
     if (level < 0) {
+        hide_overlay();
+        if (s_hud_visible) s_mod->hud_text_set({});
         invalidate_hud();
         return;
     }
     const bool on = active(current_cycle());
-    const int alpha = on && s_show_hud ? bolt_counter_alpha() : 0;
+    const int native_alpha = on && s_show_hud ? bolt_counter_alpha() : 0;
+    const bool overlay = s_overlay_registered && s_overlay.enabled;
+    if (overlay) {
+        OverlaySnapshot snap;
+        snap.config = s_overlay;
+        snap.multiplier = s_streak.multiplier();
+        snap.alpha = native_alpha;
+        const auto slot = s_mod->relocate(s_disc->hud_slots) + 2u * 0x90u;
+        const int32_t x = s_mod->memory().read<int32_t>(slot + 0x50u);
+        const int32_t height = s_mod->memory().read<int32_t>(s_mod->relocate(s_disc->screen_lines));
+        if (x > 0 && x <= 512) snap.icon_x = float(x) - 16.f;
+        snap.icon_y = (s_disc == &kPal ? 26.f : 34.f) * 448.f / float(height > 0 ? height : 448);
+        std::lock_guard<std::mutex> guard(s_overlay_mutex);
+        s_snapshot = snap;
+    } else hide_overlay();
+    const int alpha = overlay ? 0 : native_alpha;
     const bool visible = alpha != 0;
     const int multiplier = s_streak.multiplier();
     if (s_hud_level == level && s_hud_multiplier == multiplier
@@ -209,7 +264,7 @@ void frame() {
     if (level < 0) {
         s_last_level = -2;
         s_have_health = false;
-        invalidate_hud();
+        update_hud(-1);
         return;
     }
     if (s_last_level != level) {
@@ -235,6 +290,18 @@ void frame() {
     update_hud(level);
 }
 
+void read_settings() {
+    auto& mod = *s_mod;
+    s_mode = mod.setting<std::string>("activation_mode");
+    if (s_mode != "challenge" && s_mode != "always") s_mode = "challenge";
+    s_show_hud = mod.setting<bool>("show_multiplier");
+    s_hud_placement = mod.setting<std::string>("hud_placement");
+    if (s_hud_placement != "icon" && s_hud_placement != "edges") s_hud_placement = "edges";
+    s_log_changes = mod.setting<bool>("debug_log");
+    s_overlay.enabled = mod.setting<std::string>("hud_renderer") != "native";
+    s_overlay.centre = mod.setting<std::string>("overlay_layout") == "centre";
+}
+
 void load(openrac::Mod& mod) {
     if (mod.game() != "rac1") {
         throw openrac::Error("Bolt Multiplier supports Ratchet & Clank 1 only");
@@ -244,12 +311,17 @@ void load(openrac::Mod& mod) {
     else throw openrac::Error("Bolt Multiplier supports RAC1 PAL and NTSC-U only");
 
     s_mod = &mod;
-    s_mode = mod.setting<std::string>("activation_mode");
-    if (s_mode != "challenge" && s_mode != "always") s_mode = "challenge";
-    s_show_hud = mod.setting<bool>("show_multiplier");
-    s_hud_placement = mod.setting<std::string>("hud_placement");
-    if (s_hud_placement != "icon" && s_hud_placement != "edges") s_hud_placement = "edges";
-    s_log_changes = mod.setting<bool>("debug_log");
+    s_overlay_registered = mod.on_overlay(overlay_draw);
+    if (!s_overlay_registered) mod.info("Bolt Multiplier: overlay unavailable; using native HUD");
+    read_settings();
+    if (mod.has_settings_set()) mod.on_settings([] {
+        const auto previous_mode = s_mode;
+        read_settings();
+        if (previous_mode != s_mode) reset_for_save("activation changed");
+        s_mod->hud_text_set({});
+        invalidate_hud();
+        update_hud(s_mod->loaded_level());
+    });
     reset_for_save("mod loaded");
     s_last_level = -2;
 
@@ -315,9 +387,9 @@ void load(openrac::Mod& mod) {
         if (extra > 0) s_mod->bolts(extra);
     });
     mod.on_frame(frame);
-    mod.info("Bolt Multiplier v0.3.1 (native C++), mode=" + s_mode);
+    mod.info("Bolt Multiplier v0.3.5 (native C++), mode=" + s_mode);
 }
 
 } // namespace
 
-OPENRAC_MOD_CPP("bolt-multiplier", "0.3.1", load)
+OPENRAC_MOD_CPP("bolt-multiplier", "0.3.5", load)

@@ -2,11 +2,11 @@
   "format": 2,
   "id": "bolt-multiplier",
   "name": "Bolt Multiplier",
-  "version": "0.3.1",
+  "version": "0.3.5",
   "author": "glawks",
-  "description": "RAC2-style bolt streaks in Ratchet & Clank 1: earn up to x20 by defeating enemies, lose the multiplier when hit. Enable in Challenge Mode only or from the start, with an in-game multiplier HUD.",
+  "description": "RAC2-style bolt streaks in RAC1, with calibrated HUD Edges and Centre overlay presets or original native HUD.",
   "license": "GPL-3.0-or-later",
-  "api": "1.12",
+  "api": "1.15",
   "multiplayer": "solo",
   "games": {
     "rac1": [
@@ -40,31 +40,65 @@
           "name": "From the start"
         }
       ],
-      "description": "Start the combo system in Challenge Mode (default), or in every playthrough. Restart the game after changing."
+      "description": "Activate in Challenge Mode or every playthrough. Changing mode resets the streak."
     },
     {
       "key": "show_multiplier",
       "name": "Show multiplier HUD",
       "type": "bool",
       "default": true,
-      "description": "Display x1 to x20 near the bolt counter using the game's native HUD font."
+      "description": "Show or hide the multiplier."
     },
     {
       "key": "hud_placement",
-      "name": "Multiplier HUD placement",
+      "name": "Native HUD placement",
       "type": "choice",
       "default": "edges",
       "choices": [
         {
           "value": "edges",
-          "name": "Near bolt (HUD: Edges)"
+          "name": "Near bolt"
         },
         {
           "value": "icon",
-          "name": "On bolt icon (HUD: Centre / 4:3)"
+          "name": "On bolt icon"
         }
       ],
-      "description": "Near bolt: near the counter, safely inside the 4:3 text boundary to prevent clipping on any HUD layout. On bolt icon: designed for HUD Centre / 4:3. Restart after changing."
+      "description": "Used only by Native renderer. Near bolt or on icon."
+    },
+    {
+      "key": "hud_renderer",
+      "name": "HUD renderer",
+      "type": "choice",
+      "default": "overlay",
+      "choices": [
+        {
+          "value": "overlay",
+          "name": "Overlay"
+        },
+        {
+          "value": "native",
+          "name": "Original native HUD"
+        }
+      ],
+      "description": "Switch between calibrated overlay presets and RAC1 native font."
+    },
+    {
+      "key": "overlay_layout",
+      "name": "Overlay HUD layout",
+      "type": "choice",
+      "default": "edges",
+      "choices": [
+        {
+          "value": "edges",
+          "name": "HUD Edges"
+        },
+        {
+          "value": "centre",
+          "name": "HUD Centre / 4:3"
+        }
+      ],
+      "description": "Select the preset matching your game HUD layout."
     },
     {
       "key": "debug_log",
